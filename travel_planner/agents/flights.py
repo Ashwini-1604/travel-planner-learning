@@ -1,5 +1,5 @@
-"""Stage 3 + 4: the flight agent. Finds the best flight pair under a price cap,
-and answers messages from other agents."""
+"""Stage 3 + 4 + 6: the flight agent. Finds the best flight pair under a price cap,
+answers messages from other agents, and can tighten or upgrade on request."""
 from itertools import product
 
 from ..models import FlightOption, TripRequest
@@ -52,17 +52,7 @@ class FlightAgent(Agent):
             return min(self.pairs, key=self.cost)       # cheapest we can do
         return min(affordable, key=lambda p: self.score(p, value_of_hour))
 
-    # ---------- the agent's public "skills" ----------
-    def quote(self, request: TripRequest) -> dict:
-        """Tell the boss the cheapest and the 'ideal' price."""
-        self.search(request)
-        cheapest = min(self.pairs, key=self.cost)
-        ideal = min(self.pairs, key=lambda p: self.score(p, 2000))
-        return {"min": self.cost(cheapest), "ideal": self.cost(ideal)}
-
-    def plan(self, request: TripRequest, cap: float) -> dict:
-        self.search(request)
-        self.choice = self.pick(cap)
+    def _result(self, cap: float) -> dict:
         outbound, back = self.choice
         total = self.cost(self.choice)
         return {
@@ -74,13 +64,35 @@ class FlightAgent(Agent):
                     f"{back.airline} back; {len(self.pairs)} combinations compared",
         }
 
-    # ---------- message handlers (Stage 4) ----------
-    # A message of type "quote" arrives here as on_quote, and so on.
+    # ---------- the agent's public "skills" ----------
+    def quote(self, request: TripRequest) -> dict:
+        """Tell the boss the cheapest and the 'ideal' price."""
+        self.search(request)
+        cheapest = min(self.pairs, key=self.cost)
+        ideal = min(self.pairs, key=lambda p: self.score(p, 2000))
+        return {"min": self.cost(cheapest), "ideal": self.cost(ideal)}
+
+    def plan(self, request: TripRequest, cap: float) -> dict:
+        self.search(request)
+        self.choice = self.pick(cap)
+        return self._result(cap)
+
+    # ---------- message handlers ----------
     def on_quote(self, request: TripRequest) -> dict:
         return self.quote(request)
 
     def on_plan(self, request: TripRequest, cap: float) -> dict:
         return self.plan(request, cap)
+
+    def on_tighten(self, cap: float) -> dict:
+        """Over budget: re-pick under a lower cap, caring more about price."""
+        self.choice = self.pick(cap, value_of_hour=150)
+        return self._result(cap)
+
+    def on_upgrade(self, cap: float) -> dict:
+        """Money to spare: re-pick under a higher cap, caring more about comfort."""
+        self.choice = self.pick(cap, value_of_hour=1500)
+        return self._result(cap)
 
     def on_get_schedule(self) -> dict:
         """Other agents ask this to learn when the group lands and leaves."""

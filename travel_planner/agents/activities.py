@@ -175,8 +175,19 @@ class ActivityAgent(Agent):
         best = sorted(self.catalog, key=self._score, reverse=True)[: request.days * 2]
         return {"min": 0.0, "ideal": sum(a.price for a in best) * request.travelers}
 
-    def on_plan(self, request: TripRequest, cap: float) -> dict:
-        self._load(request)
-        schedule = self._schedule(request)               # agent-to-agent message
+    def _plan_with(self, cap: float) -> dict:
+        schedule = self._schedule(self.request)          # agent-to-agent message
         where = self._where()                            # agent-to-agent message
         return self._build(cap, schedule, where.get("area"), where.get("name") or "your stay")
+
+    def on_plan(self, request: TripRequest, cap: float) -> dict:
+        self._load(request)
+        return self._plan_with(cap)
+
+    # Flights or the stay may have changed since we last planned, so we ask
+    # our peers again every time. The orchestrator uses these two to negotiate.
+    def on_tighten(self, cap: float) -> dict:
+        return self._plan_with(cap)
+
+    def on_upgrade(self, cap: float) -> dict:
+        return self._plan_with(cap)

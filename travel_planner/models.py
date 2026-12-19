@@ -2,7 +2,11 @@
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+
+def money(amount: float) -> str:
+    return f"Rs {amount:,.0f}"
 
 
 @dataclass
@@ -14,6 +18,7 @@ class TripRequest:
     budget: float               # total budget for the whole group
     travelers: int = 1
     interests: List[str] = field(default_factory=list)
+    daily_misc_per_person: float = 1500.0   # food + local transport reserve
 
     def __post_init__(self):
         if self.end_date <= self.start_date:
@@ -93,3 +98,25 @@ class ScheduledItem:
 class DayPlan:
     day: date
     items: List[ScheduledItem] = field(default_factory=list)
+
+
+@dataclass
+class TripPlan:
+    """The finished product the orchestrator hands back."""
+    request: TripRequest
+    outbound: FlightOption
+    inbound: FlightOption
+    stay: StayOption
+    days: List[DayPlan]
+    costs: Dict[str, float]
+    notes: List[str] = field(default_factory=list)
+    summary: str = ""
+    transcript: List[str] = field(default_factory=list)
+
+    @property
+    def total(self) -> float:
+        return sum(self.costs.values())
+
+    @property
+    def within_budget(self) -> bool:
+        return self.total <= self.request.budget + 1e-6

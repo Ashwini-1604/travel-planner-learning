@@ -1,4 +1,5 @@
-"""Stage 5: the stay agent. Picks accommodation, preferring areas near the activities."""
+"""Stage 5 + 6: the stay agent. Picks accommodation, preferring areas near the
+activities, and can tighten or upgrade on request."""
 from ..models import StayOption, TripRequest
 from ..providers import MockProvider
 from .base import Agent
@@ -41,13 +42,27 @@ class StayAgent(Agent):
         return q
 
     def _pick(self, cap: float, price_weight: float = 1.0) -> StayOption:
-        """Best quality per rupee among the stays we can afford."""
+        """Best quality per rupee among the stays we can afford.
+
+        A bigger price_weight makes us more frugal; a smaller one lets quality win.
+        """
         affordable = [s for s in self.options if self._cost(s) <= cap]
         if not affordable:
             return min(self.options, key=self._cost)     # cheapest we can do
         top_cost = max(self._cost(s) for s in affordable) or 1
         return max(affordable,
                    key=lambda s: self._quality(s) - price_weight * 10 * self._cost(s) / top_cost)
+
+    def _result(self, cap: float) -> dict:
+        cost = self._cost(self.choice)
+        near = " - near the activity hotspots" if self.choice.area in self.hotspots else ""
+        return {
+            "stay": self.choice,
+            "cost": cost,
+            "within_cap": cost <= cap,
+            "note": f"{self.choice.name} ({self.choice.kind}, {self.choice.rating} stars, "
+                    f"{self.choice.area}){near}",
+        }
 
     # ---------- talking to peers ----------
     def _ask_hotspots(self, request: TripRequest) -> list:
@@ -66,15 +81,15 @@ class StayAgent(Agent):
         self._search(request)
         self.hotspots = self._ask_hotspots(request)      # agent-to-agent message
         self.choice = self._pick(cap)
-        cost = self._cost(self.choice)
-        near = " - near the activity hotspots" if self.choice.area in self.hotspots else ""
-        return {
-            "stay": self.choice,
-            "cost": cost,
-            "within_cap": cost <= cap,
-            "note": f"{self.choice.name} ({self.choice.kind}, {self.choice.rating} stars, "
-                    f"{self.choice.area}){near}",
-        }
+        return self._result(cap)
+
+    def on_tighten(self, cap: float) -> dict:
+        self.choice = self._pick(cap, price_weight=3.0)
+        return self._result(cap)
+
+    def on_upgrade(self, cap: float) -> dict:
+        self.choice = self._pick(cap, price_weight=0.2)
+        return self._result(cap)
 
     def on_get_location(self) -> dict:
         """Other agents ask this to learn where the group is staying."""
