@@ -1,14 +1,17 @@
-"""Stage 3: the flight agent. Finds the best flight pair under a price cap."""
+"""Stage 3 + 4: the flight agent. Finds the best flight pair under a price cap,
+and answers messages from other agents."""
 from itertools import product
 
 from ..models import FlightOption, TripRequest
 from ..providers import MockProvider
+from .base import Agent
 
 
-class FlightAgent:
+class FlightAgent(Agent):
     name = "flights"
 
-    def __init__(self, provider=None):
+    def __init__(self, provider=None, bus=None):
+        super().__init__(bus)
         self.provider = provider or MockProvider()
         self.request = None
         self.pairs = []        # every (outbound, return) combination
@@ -70,3 +73,18 @@ class FlightAgent:
             "note": f"{outbound.airline} out ({outbound.stops} stops), "
                     f"{back.airline} back; {len(self.pairs)} combinations compared",
         }
+
+    # ---------- message handlers (Stage 4) ----------
+    # A message of type "quote" arrives here as on_quote, and so on.
+    def on_quote(self, request: TripRequest) -> dict:
+        return self.quote(request)
+
+    def on_plan(self, request: TripRequest, cap: float) -> dict:
+        return self.plan(request, cap)
+
+    def on_get_schedule(self) -> dict:
+        """Other agents ask this to learn when the group lands and leaves."""
+        if not self.choice:
+            return {"error": "no flights chosen yet"}
+        outbound, back = self.choice
+        return {"arrive": outbound.arrive, "depart": back.depart}
