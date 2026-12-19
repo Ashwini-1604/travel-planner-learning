@@ -32,6 +32,10 @@ class MessageBus:
         """Put an agent on the bus so others can message it by name."""
         self._agents[agent.name] = agent
 
+    def knows(self, name: str) -> bool:
+        """Is an agent with this name on the bus?"""
+        return name in self._agents
+
     def request(self, sender: str, recipient: str, type: str, **payload) -> Dict[str, Any]:
         """Send a message and wait for the recipient's reply."""
         if recipient not in self._agents:

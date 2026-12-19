@@ -2,7 +2,7 @@
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import List
+from typing import List, Optional
 
 
 @dataclass
@@ -80,3 +80,16 @@ class Activity:
     @property
     def full_day(self) -> bool:
         return self.duration_hours >= 6
+
+
+@dataclass
+class ScheduledItem:
+    slot: str                   # "morning", "afternoon", "evening", "full day" or a time
+    title: str
+    activity: Optional[Activity] = None
+
+
+@dataclass
+class DayPlan:
+    day: date
+    items: List[ScheduledItem] = field(default_factory=list)
