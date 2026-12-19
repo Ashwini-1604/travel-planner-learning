@@ -9,6 +9,7 @@
 6. Assemble the final TripPlan.
 """
 from ..bus import MessageBus
+from ..llm import LLM
 from ..models import TripPlan, TripRequest, money
 from ..providers import MockProvider
 from .activities import ActivityAgent
@@ -28,12 +29,13 @@ MAX_ROUNDS = 6
 class Orchestrator(Agent):
     name = "orchestrator"
 
-    def __init__(self, provider=None, verbose=False, printer=print):
+    def __init__(self, provider=None, llm=None, verbose=False, printer=print):
         super().__init__(MessageBus(verbose=verbose, printer=printer))
         provider = provider or MockProvider()
+        self.llm = llm or LLM()                  # offline unless given a working LLM
         FlightAgent(provider, self.bus)
         StayAgent(provider, self.bus)
-        ActivityAgent(provider, self.bus)
+        ActivityAgent(provider, self.bus, self.llm)
         self._say = printer if verbose else (lambda *_: None)
 
     # ------------------------------------------------------------ the main loop
@@ -136,16 +138,29 @@ class Orchestrator(Agent):
             caps[a] = min(q["ideal"] * 1.05, share) if want[a] else q["min"]
         return caps
 
-    @staticmethod
-    def _summarise(plan: TripPlan) -> str:
+    def _summarise(self, plan: TripPlan) -> str:
         r = plan.request
         count = len({i.activity.id for d in plan.days for i in d.items if i.activity})
+        if self.llm.available:
+            highlights = [i.title for d in plan.days for i in d.items if i.activity]
+            text = self.llm.complete(
+                "You are the lead travel planner. Write a warm, concise 3-4 sentence trip "
+                "summary. No lists.",
+                f"{r.travelers} traveller(s), {r.origin} to {r.destination}, "
+                f"{r.start_date} to {r.end_date}. Budget {money(r.budget)}, planned total "
+                f"{money(plan.total)}. Stay: {plan.stay.name}. Flights: "
+                f"{plan.outbound.airline} out, {plan.inbound.airline} back. "
+                f"Highlights: {', '.join(highlights)}.",
+                max_tokens=300)
+            if text:
+                return text                      # otherwise fall through to the template
         verdict = "comfortably within budget" if plan.within_budget else "over budget, see notes"
         return (f"{r.nights} nights in {r.destination.title()} for {r.travelers}, staying at "
                 f"{plan.stay.name} in {plan.stay.area}, with {count} planned activities. "
                 f"Total {money(plan.total)} against a budget of {money(r.budget)}: {verdict}.")
 
 
-def plan_trip(req: TripRequest, provider=None, verbose: bool = False, printer=print) -> TripPlan:
+def plan_trip(req: TripRequest, provider=None, llm=None, verbose: bool = False,
+              printer=print) -> TripPlan:
     """One-call helper: build the team, plan the trip, return the plan."""
-    return Orchestrator(provider, verbose=verbose, printer=printer).plan(req)
+    return Orchestrator(provider, llm=llm, verbose=verbose, printer=printer).plan(req)

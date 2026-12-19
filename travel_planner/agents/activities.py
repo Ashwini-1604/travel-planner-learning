@@ -3,6 +3,7 @@ flight times and the hotel location."""
 from collections import Counter
 from datetime import datetime, time, timedelta
 
+from ..llm import LLM
 from ..models import DayPlan, ScheduledItem, TripRequest
 from ..providers import MockProvider
 from .base import Agent
@@ -22,22 +23,50 @@ FLEX = {
 class ActivityAgent(Agent):
     name = "activities"
 
-    def __init__(self, provider=None, bus=None):
+    def __init__(self, provider=None, bus=None, llm=None):
         super().__init__(bus)
         self.provider = provider or MockProvider()
+        self.llm = llm or LLM()          # offline unless we are given a working LLM
         self.request = None
         self.catalog = []
+        self.llm_rank = {}               # activity id -> bonus points from Claude
 
     # ---------- setup and scoring ----------
     def _load(self, request: TripRequest) -> None:
+        if self.request == request and self.catalog:
+            return                       # already loaded (and Claude already asked)
         self.request = request
         self.catalog = self.provider.search_activities(request.destination)
+        self.llm_rank = self._ask_claude_to_rank(request) if self.llm.available else {}
+
+    def _ask_claude_to_rank(self, request: TripRequest) -> dict:
+        """Ask Claude which activities suit this group. Any problem gives {} and we
+        simply fall back to the rule-based scoring."""
+        lines = "\n".join(
+            f"{a.id}: {a.name} [{a.category}, Rs {a.price:.0f} per person, {a.duration_hours}h]"
+            for a in self.catalog)
+        ranked = self.llm.complete_json(
+            "You are the activities specialist in a team of travel-planning agents.",
+            f"Travellers: {request.travelers}. Interests: "
+            f"{', '.join(request.interests) or 'not specified'}. Destination: "
+            f"{request.destination}. Rank these activity ids from best to worst fit for "
+            f"this group, as a JSON array of ids.\n{lines}")
+        if not isinstance(ranked, list):
+            return {}
+        valid = {a.id for a in self.catalog}
+        ids = []
+        for x in ranked:                 # never trust the reply: keep only real, unique ids
+            if isinstance(x, str) and x in valid and x not in ids:
+                ids.append(x)
+        n = len(ids) or 1
+        return {aid: 3 * (n - i) / n for i, aid in enumerate(ids)}
 
     def _score(self, activity, stay_area=None) -> float:
         """Higher is better."""
         s = activity.rating
         if activity.category in self.request.interests:
             s += 3                            # matches what the group likes
+        s += self.llm_rank.get(activity.id, 0)    # Claude's opinion, if we have one
         if stay_area and activity.area == stay_area:
             s += 0.5                          # close to the hotel
         return s
@@ -113,7 +142,8 @@ class ActivityAgent(Agent):
             "days": days,
             "cost": spent,
             "within_cap": spent <= cap,
-            "note": f"{count} activities scheduled across {req.days} days",
+            "note": f"{count} activities scheduled across {req.days} days"
+                    + (" (ranked with Claude)" if self.llm_rank else ""),
         }
 
     def _render_days(self, open_slots, placed, schedule, stay_area, stay_name) -> list:
