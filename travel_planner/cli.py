@@ -1,0 +1,129 @@
+"""Stage 8: the command-line interface.
+
+Examples:
+    python -m travel_planner --origin Delhi --destination Goa \
+        --start 2026-12-20 --end 2026-12-25 --budget 120000 --travelers 2 \
+        --interests beach,food
+    python -m travel_planner --origin Mumbai --destination Dubai \
+        --start 2027-01-10 --end 2027-01-14 --budget 60000 --json
+"""
+import argparse
+import json
+import sys
+from datetime import date, datetime
+from typing import List, Optional
+
+from .agents.orchestrator import plan_trip
+from .llm import LLM
+from .models import TripPlan, TripRequest, money
+
+
+def parse_date(text: str) -> date:
+    """argparse 'type' function: turns 2026-12-20 into a date, or explains the problem."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a date, use YYYY-MM-DD")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="travel_planner",
+        description="Plan a whole trip from a budget, a destination and dates.")
+    p.add_argument("--origin", required=True, help="city you start from")
+    p.add_argument("--destination", required=True, help="city you are going to")
+    p.add_argument("--start", required=True, type=parse_date, help="first day, YYYY-MM-DD")
+    p.add_argument("--end", required=True, type=parse_date, help="last day, YYYY-MM-DD")
+    p.add_argument("--budget", required=True, type=float, help="total budget in INR")
+    p.add_argument("--travelers", type=int, default=1, help="number of people (default 1)")
+    p.add_argument("--interests", default="",
+                   help="comma-separated, e.g. beach,food,history")
+    p.add_argument("-v", "--verbose", action="store_true",
+                   help="print every message between the agents")
+    p.add_argument("--no-claude", action="store_true",
+                   help="ignore ANTHROPIC_API_KEY and use the rule-based agents")
+    p.add_argument("--json", action="store_true", help="print the plan as JSON")
+    return p
+
+
+def _clock(dt: datetime) -> str:
+    return dt.strftime("%a %d %b %H:%M")
+
+
+def render(plan: TripPlan) -> str:
+    """Turn a TripPlan into readable text."""
+    r = plan.request
+    lines = [
+        f"{r.origin.title()} -> {r.destination.title()}   "
+        f"{r.start_date:%d %b %Y} to {r.end_date:%d %b %Y}   "
+        f"{r.travelers} traveller(s)",
+        "",
+        plan.summary,
+        "",
+        "FLIGHTS",
+        f"  Out : {plan.outbound.airline}, {_clock(plan.outbound.depart)} -> "
+        f"{plan.outbound.arrive:%H:%M}, {plan.outbound.stops} stop(s)",
+        f"  Back: {plan.inbound.airline}, {_clock(plan.inbound.depart)} -> "
+        f"{plan.inbound.arrive:%H:%M}, {plan.inbound.stops} stop(s)",
+        "",
+        "STAY",
+        f"  {plan.stay.name} ({plan.stay.kind}, {plan.stay.rating} stars, {plan.stay.area})",
+        "",
+        "ITINERARY",
+    ]
+    for d in plan.days:
+        lines.append(f"  {d.day:%a %d %b}")
+        for item in d.items:
+            lines.append(f"      {item.slot:>10}  {item.title}")
+    lines += ["", "COSTS"]
+    for name, amount in plan.costs.items():
+        lines.append(f"  {name:<24}{money(amount):>14}")
+    lines.append(f"  {'TOTAL':<24}{money(plan.total):>14}")
+    lines.append(f"  {'BUDGET':<24}{money(r.budget):>14}")
+    if plan.notes:
+        lines += ["", "NOTES"] + [f"  - {n}" for n in plan.notes]
+    return "\n".join(lines)
+
+
+def plan_to_dict(plan: TripPlan) -> dict:
+    """A JSON-friendly version of the plan."""
+    return {
+        "route": f"{plan.request.origin} -> {plan.request.destination}",
+        "summary": plan.summary,
+        "total": plan.total,
+        "budget": plan.request.budget,
+        "within_budget": plan.within_budget,
+        "costs": plan.costs,
+        "flights": {"outbound": plan.outbound.airline, "return": plan.inbound.airline},
+        "stay": plan.stay.name,
+        "itinerary": [
+            {"date": d.day.isoformat(), "items": [i.title for i in d.items]}
+            for d in plan.days
+        ],
+        "notes": plan.notes,
+    }
+
+
+def main(argv: Optional[List[str]] = None, llm: Optional[LLM] = None) -> int:
+    args = build_parser().parse_args(argv)        # exits with code 2 on bad arguments
+    interests = [i for i in args.interests.split(",") if i.strip()]
+    try:
+        request = TripRequest(args.origin, args.destination, args.start, args.end,
+                              args.budget, args.travelers, interests)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+    if llm is None:
+        llm = LLM() if args.no_claude else LLM.from_env()
+    plan = plan_trip(request, llm=llm, verbose=args.verbose,
+                     printer=lambda *a: print(*a, file=sys.stderr))
+    if args.json:
+        print(json.dumps(plan_to_dict(plan), indent=2))
+    else:
+        print(render(plan))
+    return 0 if plan.within_budget else 1          # 1 = planned, but over budget
+
+
+if __name__ == "__main__":
+    sys.exit(main())
