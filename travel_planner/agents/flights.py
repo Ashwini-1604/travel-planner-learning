@@ -1,0 +1,72 @@
+"""Stage 3: the flight agent. Finds the best flight pair under a price cap."""
+from itertools import product
+
+from ..models import FlightOption, TripRequest
+from ..providers import MockProvider
+
+
+class FlightAgent:
+    name = "flights"
+
+    def __init__(self, provider=None):
+        self.provider = provider or MockProvider()
+        self.request = None
+        self.pairs = []        # every (outbound, return) combination
+        self.choice = None     # the pair we picked
+
+    # ---------- searching ----------
+    def search(self, request: TripRequest) -> None:
+        self.request = request
+        outbound = self.provider.search_flights(
+            request.origin, request.destination, request.start_date, "outbound")
+        back = self.provider.search_flights(
+            request.destination, request.origin, request.end_date, "return")
+        self.pairs = list(product(outbound, back))
+
+    # ---------- scoring ----------
+    def cost(self, pair) -> float:
+        """Total price for the whole group, both directions."""
+        return (pair[0].price + pair[1].price) * self.request.travelers
+
+    @staticmethod
+    def comfort_penalty(flight: FlightOption) -> float:
+        """A made-up 'unpleasantness' number: higher is worse."""
+        hours = (flight.arrive - flight.depart).total_seconds() / 3600
+        penalty = flight.stops * 2.5 + hours * 0.5
+        if flight.depart.hour < 6 or flight.depart.hour >= 22:
+            penalty += 2          # unsociable departure time
+        return penalty
+
+    def score(self, pair, value_of_hour: float) -> float:
+        """Lower is better: money plus comfort converted into money."""
+        comfort = sum(self.comfort_penalty(f) for f in pair)
+        return self.cost(pair) + comfort * value_of_hour * self.request.travelers
+
+    # ---------- deciding ----------
+    def pick(self, cap: float, value_of_hour: float = 600):
+        affordable = [p for p in self.pairs if self.cost(p) <= cap]
+        if not affordable:
+            return min(self.pairs, key=self.cost)       # cheapest we can do
+        return min(affordable, key=lambda p: self.score(p, value_of_hour))
+
+    # ---------- the agent's public "skills" ----------
+    def quote(self, request: TripRequest) -> dict:
+        """Tell the boss the cheapest and the 'ideal' price."""
+        self.search(request)
+        cheapest = min(self.pairs, key=self.cost)
+        ideal = min(self.pairs, key=lambda p: self.score(p, 2000))
+        return {"min": self.cost(cheapest), "ideal": self.cost(ideal)}
+
+    def plan(self, request: TripRequest, cap: float) -> dict:
+        self.search(request)
+        self.choice = self.pick(cap)
+        outbound, back = self.choice
+        total = self.cost(self.choice)
+        return {
+            "outbound": outbound,
+            "inbound": back,
+            "cost": total,
+            "within_cap": total <= cap,
+            "note": f"{outbound.airline} out ({outbound.stops} stops), "
+                    f"{back.airline} back; {len(self.pairs)} combinations compared",
+        }

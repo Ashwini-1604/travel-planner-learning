@@ -1,4 +1,4 @@
-"""Stage 1: the data models that agents pass to each other."""
+"""Data models that the agents pass to each other."""
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -22,7 +22,6 @@ class TripRequest:
             raise ValueError("Budget must be positive.")
         if self.travelers < 1:
             raise ValueError("Need at least one traveler.")
-        # clean up interests: " Beach " -> "beach", drop empty entries
         self.interests = [i.strip().lower() for i in self.interests if i.strip()]
 
     @property
@@ -50,3 +49,34 @@ class FlightOption:
     arrive: datetime
     price: float                # per person
     stops: int
+
+
+@dataclass
+class StayOption:
+    id: str
+    name: str
+    kind: str                   # hostel, hotel, resort...
+    area: str
+    rating: float
+    price_per_night: float      # per room
+    distance_to_center_km: float
+    amenities: List[str]
+
+    def total(self, nights: int, rooms: int) -> float:
+        return self.price_per_night * nights * rooms
+
+
+@dataclass
+class Activity:
+    id: str
+    name: str
+    category: str
+    area: str
+    price: float                # per person
+    duration_hours: float
+    best_time: str              # "morning", "afternoon", "evening"
+    rating: float
+
+    @property
+    def full_day(self) -> bool:
+        return self.duration_hours >= 6
