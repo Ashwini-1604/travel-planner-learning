@@ -1,0 +1,35 @@
+"""Stage 9: one place that builds a plan, shared by the CLI, the REST API and the web app."""
+from datetime import date
+from typing import List, Optional
+
+from .agents.orchestrator import plan_trip
+from .llm import LLM
+from .models import TripPlan, TripRequest
+from .providers import MockProvider
+from .providers_live import HybridProvider
+
+
+def make_llm(use_claude: bool = True) -> LLM:
+    """Claude is on only if the user wants it AND a key exists."""
+    return LLM.from_env() if use_claude else LLM()
+
+
+def make_provider(live_flights: bool = False):
+    return HybridProvider.from_env() if live_flights else MockProvider()
+
+
+def build_plan(origin: str, destination: str, start: date, end: date, budget: float,
+               travelers: int = 1, interests: Optional[List[str]] = None,
+               use_claude: bool = False, live_flights: bool = False,
+               verbose: bool = False, printer=print) -> TripPlan:
+    """Validate the inputs, run the team, and return the finished plan.
+
+    Raises ValueError for bad input (end before start, budget <= 0, ...)."""
+    request = TripRequest(origin, destination, start, end, budget, travelers,
+                          interests or [])
+    provider = make_provider(live_flights)
+    plan = plan_trip(request, provider=provider, llm=make_llm(use_claude),
+                     verbose=verbose, printer=printer)
+    if live_flights:
+        plan.notes.append(provider.flight_source_note())
+    return plan

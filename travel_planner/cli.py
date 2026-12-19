@@ -13,9 +13,8 @@ import sys
 from datetime import date, datetime
 from typing import List, Optional
 
-from .agents.orchestrator import plan_trip
-from .llm import LLM
-from .models import TripPlan, TripRequest, money
+from .models import TripPlan, money
+from .service import build_plan
 
 
 def parse_date(text: str) -> date:
@@ -42,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print every message between the agents")
     p.add_argument("--no-claude", action="store_true",
                    help="ignore ANTHROPIC_API_KEY and use the rule-based agents")
+    p.add_argument("--live", action="store_true",
+                   help="use live flight prices (needs DUFFEL_API_KEY; falls back to samples)")
     p.add_argument("--json", action="store_true", help="print the plan as JSON")
     return p
 
@@ -104,20 +105,18 @@ def plan_to_dict(plan: TripPlan) -> dict:
     }
 
 
-def main(argv: Optional[List[str]] = None, llm: Optional[LLM] = None) -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)        # exits with code 2 on bad arguments
     interests = [i for i in args.interests.split(",") if i.strip()]
     try:
-        request = TripRequest(args.origin, args.destination, args.start, args.end,
-                              args.budget, args.travelers, interests)
+        plan = build_plan(args.origin, args.destination, args.start, args.end,
+                          args.budget, args.travelers, interests,
+                          use_claude=not args.no_claude, live_flights=args.live,
+                          verbose=args.verbose,
+                          printer=lambda *a: print(*a, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-
-    if llm is None:
-        llm = LLM() if args.no_claude else LLM.from_env()
-    plan = plan_trip(request, llm=llm, verbose=args.verbose,
-                     printer=lambda *a: print(*a, file=sys.stderr))
     if args.json:
         print(json.dumps(plan_to_dict(plan), indent=2))
     else:
