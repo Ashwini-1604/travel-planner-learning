@@ -51,6 +51,14 @@ def directions_url(origin: str, destination: str, mode: str, city: str = "") -> 
             f"&travelmode={URL_MODE[mode]}")
 
 
+def place_url(name: str, city: str = "", xy=None, mode: str = "transit") -> str:
+    """Directions TO a place from wherever the traveller currently is. Uses exact
+    coordinates when we have them, so it works even for places with duplicate names."""
+    target = f"{xy[0]},{xy[1]}" if xy else _place(name, city)
+    return ("https://www.google.com/maps/dir/?api=1"
+            f"&destination={quote_plus(target)}&travelmode={URL_MODE[mode]}")
+
+
 def embed_url(embed_key: str, origin: str, destination: str, mode: str, city: str = "") -> str:
     """An iframe-able map (Maps Embed API). The key ends up in the page, so use a
     separate key that is restricted to the Maps Embed API and your website."""
@@ -114,12 +122,19 @@ def estimate_options(straight_km: float) -> List[ModeOption]:
 class MockTransport:
     """Offline estimates. Not real routes: good enough to build and test the feature."""
 
+    def __init__(self):
+        self._known: Dict[tuple, Tuple[float, float]] = {}
+
+    def remember(self, label: str, city: str, xy: Tuple[float, float]) -> None:
+        """Tell the provider where a place really is."""
+        self._known[(city.lower(), label.lower())] = xy
+
     def route_options(self, origin: str, destination: str, city: str) -> List[ModeOption]:
-        km = haversine_km(coords(city, origin), coords(city, destination))
+        km = haversine_km(self.locate(origin, city), self.locate(destination, city))
         return estimate_options(km)
 
     def locate(self, label: str, city: str) -> Tuple[float, float]:
-        return coords(city, label)
+        return self._known.get((city.lower(), label.lower())) or coords(city, label)
 
     def source_note(self) -> str:
         return "Transport times and distances are ESTIMATES (straight-line distance with typical speeds)."
@@ -147,6 +162,7 @@ class GoogleTransport:
         self.max_calls = max_calls
         self.fallback = fallback or MockTransport()
         self._cache: Dict[tuple, List[ModeOption]] = {}
+        self._known: Dict[tuple, Tuple[float, float]] = {}
         self.calls = 0                       # real API requests made
         self.live_legs = 0
         self.fallback_reasons: List[str] = []
@@ -190,8 +206,8 @@ class GoogleTransport:
         headers = {"X-Goog-Api-Key": self.api_key,
                    "X-Goog-FieldMask": "routes.duration,routes.distanceMeters",
                    "Content-Type": "application/json"}
-        body = {"origin": {"address": _place(origin, city)},
-                "destination": {"address": _place(destination, city)},
+        body = {"origin": self._waypoint(origin, city),
+                "destination": self._waypoint(destination, city),
                 "travelMode": GOOGLE_MODE[mode]}
         self.calls += 1
         return parse_route(self._post(ROUTES_URL, headers, body), mode)
@@ -200,8 +216,18 @@ class GoogleTransport:
         self.fallback_reasons.append(f"{origin} -> {destination}: {reason}")
         return self.fallback.route_options(origin, destination, city)
 
+    def remember(self, label: str, city: str, xy: Tuple[float, float]) -> None:
+        self._known[(label.lower(), city.lower())] = xy
+        self.fallback.remember(label, city, xy)
+
     def locate(self, label: str, city: str) -> Tuple[float, float]:
         return self.fallback.locate(label, city)      # Google legs are drawn by address
+
+    def _waypoint(self, label: str, city: str) -> dict:
+        xy = self._known.get((label.lower(), city.lower()))
+        if xy:                                         # exact point beats a guessed address
+            return {"location": {"latLng": {"latitude": xy[0], "longitude": xy[1]}}}
+        return {"address": _place(label, city)}
 
     def source_note(self) -> str:
         if self.live_legs and not self.fallback_reasons:
@@ -322,6 +348,10 @@ class OSMTransport:
         self.fallback_reasons.append(f"{origin} -> {destination}: {reason}")
         return self.fallback.route_options(origin, destination, city)
 
+    def remember(self, label: str, city: str, xy: Tuple[float, float]) -> None:
+        self._places[(label.lower(), city.lower())] = xy      # no geocoding needed
+        self.fallback.remember(label, city, xy)
+
     def locate(self, label: str, city: str) -> Tuple[float, float]:
         """Real coordinates when OpenStreetMap knows the place, otherwise made-up ones."""
         try:
@@ -362,7 +392,8 @@ def day_stops(legs) -> List[Tuple[str, Tuple[float, float]]]:
     return stops
 
 
-def leaflet_html(stops: List[Tuple[str, Tuple[float, float]]], height: int = 420) -> str:
+def leaflet_html(stops: List[Tuple[str, Tuple[float, float]]], height: int = 420,
+                 line: bool = True) -> str:
     """A self-contained map page: numbered pins joined by a dashed line, on free
     OpenStreetMap tiles. No API key. Names are passed as JSON so odd characters
     in a place name can never break out of the script."""
@@ -379,6 +410,6 @@ L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',
   {{maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'}}).addTo(map);
 const pts = stops.map(s => [s.lat, s.lon]);
 stops.forEach(s => L.marker([s.lat, s.lon]).addTo(map).bindPopup(s.n + '. ' + s.name));
-if (pts.length > 1) L.polyline(pts, {{dashArray: '6 8'}}).addTo(map);
+if ({'true' if line else 'false'} && pts.length > 1) L.polyline(pts, {{dashArray: '6 8'}}).addTo(map);
 if (pts.length) map.fitBounds(pts, {{padding: [30, 30], maxZoom: 15}});
 </script>"""

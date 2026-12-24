@@ -81,6 +81,13 @@ class Activity:
     duration_hours: float
     best_time: str              # "morning", "afternoon", "evening"
     rating: float
+    lat: Optional[float] = None     # known for real places
+    lon: Optional[float] = None
+    url: str = ""                   # where to read about it (Wikipedia, website)
+
+    @property
+    def xy(self) -> Optional[tuple]:
+        return (self.lat, self.lon) if self.lat is not None and self.lon is not None else None
 
     @property
     def full_day(self) -> bool:
@@ -129,6 +136,18 @@ class Leg:
 
 
 @dataclass
+class Access:
+    """A famous place and every way of getting there from the hotel."""
+    place: Activity
+    options: List[ModeOption]
+    maps_url: str = ""
+    in_itinerary: bool = False
+
+    def fastest(self) -> Optional[ModeOption]:
+        return min([o for o in self.options if o.available], key=lambda o: o.minutes, default=None)
+
+
+@dataclass
 class TripPlan:
     """The finished product the orchestrator hands back."""
     request: TripRequest
@@ -141,6 +160,7 @@ class TripPlan:
     summary: str = ""
     transcript: List[str] = field(default_factory=list)
     legs: List[Leg] = field(default_factory=list)       # filled when transport is switched on
+    places: List[Access] = field(default_factory=list)  # top places + how to reach them
 
     @property
     def total(self) -> float:

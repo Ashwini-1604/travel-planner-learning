@@ -10,7 +10,7 @@
 """
 from ..bus import MessageBus
 from ..llm import LLM
-from ..models import TripPlan, TripRequest, money
+from ..models import Access, TripPlan, TripRequest, money
 from ..providers import MockProvider
 from .activities import ActivityAgent
 from .base import Agent
@@ -30,7 +30,8 @@ MAX_ROUNDS = 6
 class Orchestrator(Agent):
     name = "orchestrator"
 
-    def __init__(self, provider=None, llm=None, verbose=False, printer=print, transport=None):
+    def __init__(self, provider=None, llm=None, verbose=False, printer=print, transport=None,
+                 show_places=False):
         super().__init__(MessageBus(verbose=verbose, printer=printer))
         provider = provider or MockProvider()
         self.llm = llm or LLM()                  # offline unless given a working LLM
@@ -40,6 +41,7 @@ class Orchestrator(Agent):
         if transport is not None:                # optional: only joins the team if given
             TransportAgent(transport, self.bus)
         self._say = printer if verbose else (lambda *_: None)
+        self.show_places = show_places
 
     # ------------------------------------------------------------ the main loop
     def plan(self, req: TripRequest) -> TripPlan:
@@ -124,6 +126,17 @@ class Orchestrator(Agent):
             plan.legs = reply["legs"]
             if reply["note"]:
                 plan.notes.append(reply["note"])
+        if self.show_places or self.bus.knows("transport"):
+            top = self.ask("activities", "get_top_places", n=8)["places"]
+            if self.bus.knows("transport"):
+                access = self.ask("transport", "reach", request=req, stay=plan.stay.name,
+                                  places=top)["access"]
+            else:
+                access = [Access(p, []) for p in top]
+            planned = {i.activity.id for d in plan.days for i in d.items if i.activity}
+            for a in access:
+                a.in_itinerary = a.place.id in planned
+            plan.places = access
         plan.summary = self._summarise(plan)
         plan.transcript = self.bus.transcript()
         return plan
@@ -170,7 +183,7 @@ class Orchestrator(Agent):
 
 
 def plan_trip(req: TripRequest, provider=None, llm=None, verbose: bool = False,
-              printer=print, transport=None) -> TripPlan:
+              printer=print, transport=None, show_places=False) -> TripPlan:
     """One-call helper: build the team, plan the trip, return the plan."""
     return Orchestrator(provider, llm=llm, verbose=verbose, printer=printer,
-                        transport=transport).plan(req)
+                        transport=transport, show_places=show_places).plan(req)

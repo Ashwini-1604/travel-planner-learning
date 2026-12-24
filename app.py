@@ -30,6 +30,9 @@ with st.sidebar:
                                  help="Needs ANTHROPIC_API_KEY in the environment")
         live = st.checkbox("Live flight prices", value=False,
                            help="Needs DUFFEL_API_KEY; falls back to samples")
+        real_places = st.checkbox("Real famous places (OpenStreetMap)", value=False,
+                                  help="Finds the well-known places of any city, free, no key. "
+                                       "Slower: public servers")
         show_transport = st.checkbox("Transport times and distances", value=True,
                                      help="How to get between the airport, hotel and activities")
         use_osm = st.checkbox("Use free OpenStreetMap data", value=False,
@@ -48,7 +51,7 @@ try:
                       [i.strip() for i in interests.split(",") if i.strip()],
                       use_claude=use_claude, live_flights=live,
                       transport=show_transport, google_maps=use_maps,
-                      osm_maps=use_osm)
+                      osm_maps=use_osm, real_places=real_places)
 except ValueError as e:
     st.error(str(e))
     st.stop()
@@ -80,6 +83,31 @@ with right:
     st.write(f"{plan.stay.name} ({plan.stay.kind}, {plan.stay.rating} stars)")
     st.subheader("Where the money goes")
     st.bar_chart(plan.costs)
+
+if plan.places:
+    st.subheader("Famous places and how to get there")
+    if any(a.options for a in plan.places):
+        st.caption("Times are from your hotel, which is sample data, so we assume it is central.")
+    pinned = [(a.place.name, a.place.xy) for a in plan.places if a.place.xy]
+    if pinned:
+        components.html(leaflet_html(pinned, line=False), height=430)
+    for n, a in enumerate(plan.places, 1):
+        p = a.place
+        fee = "free" if p.price == 0 else f"about {money(p.price)} per person"
+        badge = "  ✅ in your itinerary" if a.in_itinerary else ""
+        with st.expander(f"{n}. {p.name}  ·  {p.category}  ·  {fee}{badge}"):
+            if a.options:
+                st.dataframe(
+                    [{"Mode": LABELS[o.mode],
+                      "Time": f"{o.minutes:.0f} min" if o.available else "not available",
+                      "Distance": f"{o.km:.1f} km" if o.available else "",
+                      "Data": o.source} for o in a.options],
+                    hide_index=True, use_container_width=True)
+            c1, c2 = st.columns(2)
+            if p.url:
+                c1.link_button("Read about it", p.url)
+            if a.maps_url:
+                c2.link_button("Directions from where I am", a.maps_url)
 
 if plan.legs:
     st.subheader("Getting around")

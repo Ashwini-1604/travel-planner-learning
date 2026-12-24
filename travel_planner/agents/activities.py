@@ -200,6 +200,12 @@ class ActivityAgent(Agent):
         top = sorted(self.catalog, key=self._score, reverse=True)[:6]
         return {"areas": [area for area, _ in Counter(a.area for a in top).most_common(2)]}
 
+    def on_get_top_places(self, n: int = 8) -> dict:
+        """The orchestrator asks: which places should this trip's guide feature?
+        Real places (with coordinates) win over generic experiences like food tours."""
+        places = [a for a in self.catalog if a.xy] or self.catalog
+        return {"places": sorted(places, key=self._score, reverse=True)[:n]}
+
     def on_quote(self, request: TripRequest) -> dict:
         self._load(request)
         best = sorted(self.catalog, key=self._score, reverse=True)[: request.days * 2]

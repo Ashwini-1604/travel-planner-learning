@@ -58,6 +58,15 @@ Use two keys: the embed key is visible in the page, so it must be restricted and
 the one that can bill you for routes. Set a budget alert and a quota in Google Cloud, and
 use `TRANSPORT_MODES=car,transit` and `TRANSPORT_MAX_CALLS` to limit billed requests.
 
+## Real famous places (optional, free)
+Add `--places` (CLI), `"real_places": true` (API) or tick "Real famous places (OpenStreetMap)".
+For any city it finds the well-known attractions (museums, forts, monuments, viewpoints,
+beaches, temples, parks) from OpenStreetMap, ranked by how well documented they are on
+Wikipedia/Wikidata. They go into your itinerary, and the plan lists the top 8 with a link to
+read about each one and how to reach it from your hotel (add `--transport` or `--osm` for the
+travel times). Entry fees are not in the data, so prices are rough estimates by type.
+Hotels and food/spa/nightlife experiences are still sample data.
+
 ## Docker
     docker build -t travel-planner .
     docker run -p 8501:8501 travel-planner

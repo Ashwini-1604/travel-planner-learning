@@ -46,6 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use live flight prices (needs DUFFEL_API_KEY; falls back to samples)")
     p.add_argument("--transport", action="store_true",
                    help="add transport times and distances between the places on the trip")
+    p.add_argument("--places", action="store_true",
+                   help="real famous places for the destination from OpenStreetMap, no key; "
+                        "add --transport or --osm to see how to reach them")
     p.add_argument("--osm", action="store_true",
                    help="with --transport: FREE real walk/bike/car data from OpenStreetMap, no key")
     p.add_argument("--maps", action="store_true",
@@ -83,6 +86,21 @@ def render(plan: TripPlan) -> str:
         lines.append(f"  {d.day:%a %d %b}")
         for item in d.items:
             lines.append(f"      {item.slot:>10}  {item.title}")
+    if plan.places:
+        lines += ["", "FAMOUS PLACES AND HOW TO GET THERE"]
+        if any(a.options for a in plan.places):
+            lines.append("  (times are from your hotel, assumed to be central)")
+        for n, a in enumerate(plan.places, 1):
+            p = a.place
+            fee = "free" if p.price == 0 else f"about {money(p.price)} per person"
+            tag = "   [in your itinerary]" if a.in_itinerary else ""
+            lines.append(f"  {n}. {p.name}  ({p.category}, {p.rating} stars, {fee}){tag}")
+            if p.url:
+                lines.append(f"       {p.url}")
+            if a.options:
+                ways = [f"{LABELS[o.mode]} {o.minutes:.0f} min, {o.km:.1f} km" if o.available
+                        else f"{LABELS[o.mode]} n/a" for o in a.options]
+                lines.append("       " + " | ".join(ways))
     if plan.legs:
         lines += ["", "GETTING AROUND"]
         current = None
@@ -123,6 +141,14 @@ def plan_to_dict(plan: TripPlan) -> dict:
             for d in plan.days
         ],
         "notes": plan.notes,
+        "places": [
+            {"name": a.place.name, "category": a.place.category, "rating": a.place.rating,
+             "price_per_person": a.place.price, "url": a.place.url, "in_itinerary": a.in_itinerary,
+             "lat": a.place.lat, "lon": a.place.lon, "maps_url": a.maps_url,
+             "options": [{"mode": o.mode, "minutes": o.minutes, "km": o.km,
+                          "available": o.available, "source": o.source} for o in a.options]}
+            for a in plan.places
+        ],
         "transport": [
             {"date": leg.day.isoformat(), "from": leg.origin, "to": leg.destination,
              "maps_url": leg.maps_url,
@@ -143,7 +169,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                           use_claude=not args.no_claude, live_flights=args.live,
                           verbose=args.verbose,
                           transport=args.transport or args.maps or args.osm, google_maps=args.maps,
-                          osm_maps=args.osm,
+                          osm_maps=args.osm, real_places=args.places,
                           printer=lambda *a: print(*a, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
