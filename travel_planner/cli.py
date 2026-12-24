@@ -15,6 +15,7 @@ from typing import List, Optional
 
 from .models import TripPlan, money
 from .service import build_plan
+from .transport import LABELS
 
 
 def parse_date(text: str) -> date:
@@ -43,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="ignore ANTHROPIC_API_KEY and use the rule-based agents")
     p.add_argument("--live", action="store_true",
                    help="use live flight prices (needs DUFFEL_API_KEY; falls back to samples)")
+    p.add_argument("--transport", action="store_true",
+                   help="add transport times and distances between the places on the trip")
+    p.add_argument("--osm", action="store_true",
+                   help="with --transport: FREE real walk/bike/car data from OpenStreetMap, no key")
+    p.add_argument("--maps", action="store_true",
+                   help="with --transport: use Google Maps data (needs GOOGLE_MAPS_API_KEY)")
     p.add_argument("--json", action="store_true", help="print the plan as JSON")
     return p
 
@@ -76,6 +83,20 @@ def render(plan: TripPlan) -> str:
         lines.append(f"  {d.day:%a %d %b}")
         for item in d.items:
             lines.append(f"      {item.slot:>10}  {item.title}")
+    if plan.legs:
+        lines += ["", "GETTING AROUND"]
+        current = None
+        for leg in plan.legs:
+            if leg.day != current:
+                current = leg.day
+                lines.append(f"  {leg.day:%a %d %b}")
+            lines.append(f"      {leg.origin} -> {leg.destination}")
+            for o in leg.options:
+                label = LABELS[o.mode]
+                if o.available:
+                    lines.append(f"          {label:<18}{o.minutes:>4.0f} min  {o.km:>5.1f} km")
+                else:
+                    lines.append(f"          {label:<18}  not available")
     lines += ["", "COSTS"]
     for name, amount in plan.costs.items():
         lines.append(f"  {name:<24}{money(amount):>14}")
@@ -102,6 +123,14 @@ def plan_to_dict(plan: TripPlan) -> dict:
             for d in plan.days
         ],
         "notes": plan.notes,
+        "transport": [
+            {"date": leg.day.isoformat(), "from": leg.origin, "to": leg.destination,
+             "maps_url": leg.maps_url,
+             "options": [{"mode": o.mode, "minutes": o.minutes, "km": o.km,
+                          "available": o.available, "source": o.source}
+                         for o in leg.options]}
+            for leg in plan.legs
+        ],
     }
 
 
@@ -113,6 +142,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                           args.budget, args.travelers, interests,
                           use_claude=not args.no_claude, live_flights=args.live,
                           verbose=args.verbose,
+                          transport=args.transport or args.maps or args.osm, google_maps=args.maps,
+                          osm_maps=args.osm,
                           printer=lambda *a: print(*a, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)

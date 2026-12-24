@@ -3,9 +3,12 @@ import os
 from datetime import date, timedelta
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from travel_planner.models import money
 from travel_planner.service import build_plan
+from travel_planner.transport import (LABELS, day_stops, directions_url, embed_url,
+                                      leaflet_html)
 
 st.set_page_config(page_title="Multi-agent travel planner", page_icon="✈️", layout="wide")
 st.title("✈️ Multi-agent travel planner")
@@ -27,6 +30,13 @@ with st.sidebar:
                                  help="Needs ANTHROPIC_API_KEY in the environment")
         live = st.checkbox("Live flight prices", value=False,
                            help="Needs DUFFEL_API_KEY; falls back to samples")
+        show_transport = st.checkbox("Transport times and distances", value=True,
+                                     help="How to get between the airport, hotel and activities")
+        use_osm = st.checkbox("Use free OpenStreetMap data", value=False,
+                              help="Real walk/bike/car times, no key. Slower: public servers, "
+                                   "one lookup per second")
+        use_maps = st.checkbox("Use Google Maps data", value=False,
+                               help="Needs GOOGLE_MAPS_API_KEY; falls back to estimates")
         go = st.form_submit_button("Plan my trip")
 
 if not go:
@@ -36,7 +46,9 @@ if not go:
 try:
     plan = build_plan(origin, destination, start, end, float(budget), int(travelers),
                       [i.strip() for i in interests.split(",") if i.strip()],
-                      use_claude=use_claude, live_flights=live)
+                      use_claude=use_claude, live_flights=live,
+                      transport=show_transport, google_maps=use_maps,
+                      osm_maps=use_osm)
 except ValueError as e:
     st.error(str(e))
     st.stop()
@@ -68,6 +80,44 @@ with right:
     st.write(f"{plan.stay.name} ({plan.stay.kind}, {plan.stay.rating} stars)")
     st.subheader("Where the money goes")
     st.bar_chart(plan.costs)
+
+if plan.legs:
+    st.subheader("Getting around")
+    st.caption("Times are door to door estimates; check them in Google Maps before you go.")
+    embed_key = os.environ.get("MAPS_EMBED_API_KEY")
+    city = plan.request.destination.title()
+    for d in plan.days:
+        legs = [leg for leg in plan.legs if leg.day == d.day]
+        if not legs:
+            continue
+        with st.expander(f"{d.day:%A %d %b}: {len(legs)} trips"):
+            for leg in legs:
+                st.markdown(f"**{leg.origin} to {leg.destination}**")
+                st.dataframe(
+                    [{"Mode": LABELS[o.mode],
+                      "Time": f"{o.minutes:.0f} min" if o.available else "not available",
+                      "Distance": f"{o.km:.1f} km" if o.available else "",
+                      "Data": o.source}
+                     for o in leg.options],
+                    hide_index=True, use_container_width=True)
+                st.link_button("Open in Google Maps", leg.maps_url)
+
+    st.subheader("Map")
+    labels = {f"{leg.day:%a %d %b}: {leg.origin} to {leg.destination}": leg for leg in plan.legs}
+    choice = st.selectbox("Trip", list(labels))
+    leg = labels[choice]
+    usable = [o.mode for o in leg.available()] or ["car"]
+    mode = st.radio("How", usable, format_func=lambda m: LABELS[m], horizontal=True)
+    if embed_key:
+        components.iframe(embed_url(embed_key, leg.origin, leg.destination, mode, city),
+                          height=420)
+    else:
+        stops = day_stops([x for x in plan.legs if x.day == leg.day])
+        components.html(leaflet_html(stops), height=430)
+        st.caption("Free OpenStreetMap map of the whole day. Pins are approximate unless the "
+                   "OpenStreetMap option found the real place.")
+        st.link_button("Open this route in Google Maps",
+                       directions_url(leg.origin, leg.destination, mode, city))
 
 with st.expander("Notes"):
     for n in plan.notes:

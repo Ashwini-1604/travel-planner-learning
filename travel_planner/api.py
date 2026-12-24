@@ -22,6 +22,9 @@ class PlanRequest(BaseModel):
     interests: List[str] = []
     use_claude: bool = False          # off by default: it costs money
     live_flights: bool = False
+    transport: bool = False           # add transport times and distances
+    google_maps: bool = False         # use Google Maps data for them (needs a key)
+    osm_maps: bool = False            # free OpenStreetMap data, no key
     include_transcript: bool = False
 
 
@@ -35,7 +38,9 @@ def plan(req: PlanRequest):
     try:
         trip = build_plan(req.origin, req.destination, req.start_date, req.end_date,
                           req.budget, req.travelers, req.interests,
-                          use_claude=req.use_claude, live_flights=req.live_flights)
+                          use_claude=req.use_claude, live_flights=req.live_flights,
+                          transport=req.transport, google_maps=req.google_maps,
+                          osm_maps=req.osm_maps)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     result = plan_to_dict(trip)

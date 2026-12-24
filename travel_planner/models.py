@@ -101,6 +101,34 @@ class DayPlan:
 
 
 @dataclass
+class ModeOption:
+    """One way of getting between two places."""
+    mode: str                   # walk, bike, two_wheeler, car, transit
+    minutes: float
+    km: float
+    available: bool = True      # False: no sensible route by this mode
+    source: str = "estimate"    # "estimate" or "google"
+
+
+@dataclass
+class Leg:
+    """One trip between two places on one day, with every transport option."""
+    day: date
+    origin: str
+    destination: str
+    options: List[ModeOption]
+    maps_url: str = ""          # opens this route in Google Maps
+    origin_xy: Optional[tuple] = None        # (lat, lon), for drawing a map
+    dest_xy: Optional[tuple] = None
+
+    def available(self) -> List[ModeOption]:
+        return [o for o in self.options if o.available]
+
+    def fastest(self) -> Optional[ModeOption]:
+        return min(self.available(), key=lambda o: o.minutes, default=None)
+
+
+@dataclass
 class TripPlan:
     """The finished product the orchestrator hands back."""
     request: TripRequest
@@ -112,6 +140,7 @@ class TripPlan:
     notes: List[str] = field(default_factory=list)
     summary: str = ""
     transcript: List[str] = field(default_factory=list)
+    legs: List[Leg] = field(default_factory=list)       # filled when transport is switched on
 
     @property
     def total(self) -> float:

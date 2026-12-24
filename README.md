@@ -35,6 +35,29 @@ Create a Duffel account, put the test key in `DUFFEL_API_KEY`, then add `--live`
 data. Any failure falls back to samples and the plan says so. Amadeus Self-Service
 was shut down in July 2026, so it is no longer a free option.
 
+## Transport times and distances (optional)
+Add `--transport` (CLI), `"transport": true` (API) or tick "Transport times and distances"
+(web app). A TransportAgent joins the team after the plan is decided and works out every trip
+between the airport, hotel and activities: walk, bicycle, scooter, car and public transport,
+each with minutes and km, plus an "Open in Google Maps" link. It never changes the budget.
+
+**Free option, no key:** add `--osm` (CLI), `"osm_maps": true` (API) or tick "Use free
+OpenStreetMap data". Walk, bicycle and car times come from OpenStreetMap routing; public
+transport and scooter stay estimates (there is no free timetable API). The web app draws the
+day on a free OpenStreetMap map. These are volunteer-run public servers: light use only, and
+set `OSM_USER_AGENT` to your contact. Places it cannot find fall back to estimates.
+
+Without either, these are estimates. For real Google data, add `--maps` and set two keys:
+
+| Variable | Used for | Where to create it |
+|---|---|---|
+| `GOOGLE_MAPS_API_KEY` | Routes API (times and distances), server side only | Google Cloud, enable **Routes API**, restrict the key to that API |
+| `MAPS_EMBED_API_KEY` | the map inside the web app | enable **Maps Embed API**, restrict to HTTP referrers (your site) |
+
+Use two keys: the embed key is visible in the page, so it must be restricted and must not be
+the one that can bill you for routes. Set a budget alert and a quota in Google Cloud, and
+use `TRANSPORT_MODES=car,transit` and `TRANSPORT_MAX_CALLS` to limit billed requests.
+
 ## Docker
     docker build -t travel-planner .
     docker run -p 8501:8501 travel-planner
@@ -55,6 +78,7 @@ See docs/PROJECT_REPORT.md for the design, justification and limitations.
       service.py     one build_plan() shared by CLI, API and web app
       api.py         REST API (FastAPI)
       providers_live.py  live flights with fallback
-      agents/        base, flights, stay, activities, orchestrator
+      transport.py   transport estimates + Google Routes with fallback
+      agents/        base, flights, stay, activities, transport, orchestrator
     app.py           Streamlit web app
     tests/

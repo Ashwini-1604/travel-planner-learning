@@ -16,6 +16,7 @@ from .activities import ActivityAgent
 from .base import Agent
 from .flights import FlightAgent
 from .stay import StayAgent
+from .transport import TransportAgent
 
 SPECIALISTS = ("flights", "stay", "activities")
 
@@ -29,13 +30,15 @@ MAX_ROUNDS = 6
 class Orchestrator(Agent):
     name = "orchestrator"
 
-    def __init__(self, provider=None, llm=None, verbose=False, printer=print):
+    def __init__(self, provider=None, llm=None, verbose=False, printer=print, transport=None):
         super().__init__(MessageBus(verbose=verbose, printer=printer))
         provider = provider or MockProvider()
         self.llm = llm or LLM()                  # offline unless given a working LLM
         FlightAgent(provider, self.bus)
         StayAgent(provider, self.bus)
         ActivityAgent(provider, self.bus, self.llm)
+        if transport is not None:                # optional: only joins the team if given
+            TransportAgent(transport, self.bus)
         self._say = printer if verbose else (lambda *_: None)
 
     # ------------------------------------------------------------ the main loop
@@ -115,6 +118,12 @@ class Orchestrator(Agent):
             plan.notes.insert(0, f"WARNING: even the cheapest options cost {money(plan.total)}, "
                                  f"{money(plan.total - req.budget)} over budget. Consider other "
                                  f"dates, fewer nights or a higher budget.")
+        if self.bus.knows("transport"):
+            # Everything is decided, so ask the transport agent to connect the dots.
+            reply = self.ask("transport", "legs", request=req, stay=plan.stay.name, days=plan.days)
+            plan.legs = reply["legs"]
+            if reply["note"]:
+                plan.notes.append(reply["note"])
         plan.summary = self._summarise(plan)
         plan.transcript = self.bus.transcript()
         return plan
@@ -161,6 +170,7 @@ class Orchestrator(Agent):
 
 
 def plan_trip(req: TripRequest, provider=None, llm=None, verbose: bool = False,
-              printer=print) -> TripPlan:
+              printer=print, transport=None) -> TripPlan:
     """One-call helper: build the team, plan the trip, return the plan."""
-    return Orchestrator(provider, llm=llm, verbose=verbose, printer=printer).plan(req)
+    return Orchestrator(provider, llm=llm, verbose=verbose, printer=printer,
+                        transport=transport).plan(req)
